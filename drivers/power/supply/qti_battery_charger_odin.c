@@ -1756,7 +1756,7 @@ static int battery_psy_get_prop(struct power_supply *psy,
 			     (bcdev->soc_last <= 15 &&
 			      soc > bcdev->soc_last)))
 				soc = bcdev->soc_last +
-					(soc - bcdev->soc_last) / 4;
+					(soc - bcdev->soc_last + 3) / 4;
 			bcdev->soc_last = soc;
 			bcdev->soc_valid = true;
 		}

@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - reconstructed-5.4.298-walt-a17
+      - sukisu-4.3-nek
 
 permissions:
   contents: read
