@@ -237,9 +237,6 @@ struct kgsl_device {
 	const struct kgsl_functable *ftbl;
 	struct work_struct idle_check_ws;
 	struct timer_list idle_timer;
-	struct delayed_work gpu_work_report;
-	u64 gpu_work_start_ns;
-	bool gpu_work_stopping;
 	struct kgsl_pwrctrl pwrctrl;
 	int open_count;
 
@@ -443,7 +440,6 @@ struct kgsl_context {
 struct kgsl_process_private {
 	unsigned long priv;
 	struct pid *pid;
-	struct kgsl_gpu_work_uid *gpu_work;
 	char comm[TASK_COMM_LEN];
 	spinlock_t mem_lock;
 	struct kref refcount;
@@ -641,10 +637,6 @@ int kgsl_check_timestamp(struct kgsl_device *device,
 int kgsl_device_platform_probe(struct kgsl_device *device);
 
 void kgsl_device_platform_remove(struct kgsl_device *device);
-bool kgsl_gpu_work_enabled(struct kgsl_context *context);
-bool kgsl_gpu_work_start(struct kgsl_context *context);
-void kgsl_gpu_work_update(struct kgsl_context *context, u64 ticks);
-void kgsl_gpu_work_stop(struct kgsl_context *context);
 
 const char *kgsl_pwrstate_to_str(unsigned int state);
 

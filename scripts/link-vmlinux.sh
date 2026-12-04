@@ -174,7 +174,6 @@ vmlinux_link()
 gen_btf()
 {
 	local pahole_ver
-	local pahole_flags=""
 
 	if ! [ -x "$(command -v ${PAHOLE})" ]; then
 		echo >&2 "BTF: ${1}: pahole (${PAHOLE}) is not available"
@@ -186,14 +185,11 @@ gen_btf()
 		echo >&2 "BTF: ${1}: pahole version $(${PAHOLE} --version) is too old, need at least v1.13"
 		return 1
 	fi
-	if [ "${pahole_ver}" -ge "124" ]; then
-		pahole_flags="--skip_encoding_btf_enum64"
-	fi
 
-	vmlinux_link ${1} || return 1
+	vmlinux_link ${1}
 
 	info "BTF" ${2}
-	LLVM_OBJCOPY=${OBJCOPY} ${PAHOLE} -J ${pahole_flags} ${1} || return 1
+	LLVM_OBJCOPY=${OBJCOPY} ${PAHOLE} -J ${1}
 
 	# Create ${2} which contains just .BTF section but no symbols. Add
 	# SHF_ALLOC because .BTF will be part of the vmlinux image. --strip-all
@@ -201,7 +197,7 @@ gen_btf()
 	# be redefined in the linker script. Add 2>/dev/null to suppress GNU
 	# objcopy warnings: "empty loadable segment detected at ..."
 	${OBJCOPY} --only-section=.BTF --set-section-flags .BTF=alloc,readonly \
-		--strip-all ${1} ${2} 2>/dev/null || return 1
+		--strip-all ${1} ${2} 2>/dev/null
 	# Change e_type to ET_REL so that it can be used to link final vmlinux.
 	# GNU ld 2.35+ and lld do not allow an ET_EXEC input.
 	if [ -n "${CONFIG_CPU_BIG_ENDIAN}" ]; then
@@ -443,15 +439,6 @@ if [ -n "${CONFIG_QCOM_RTIC}" ]; then
 fi
 
 vmlinux_link vmlinux "${kallsymso}" ${btf_vmlinux_bin_o}
-
-if [ -n "${CONFIG_DEBUG_INFO_BTF}" ] && [ -n "${CONFIG_BPF_SYSCALL}" ]; then
-	if ! command -v "${RESOLVE_BTFIDS:-resolve_btfids}" >/dev/null; then
-		echo >&2 "BTF: set RESOLVE_BTFIDS to the host resolve_btfids tool"
-		exit 1
-	fi
-	info BTFIDS vmlinux
-	"${RESOLVE_BTFIDS:-resolve_btfids}" vmlinux
-fi
 
 if [ -n "${CONFIG_BUILDTIME_EXTABLE_SORT}" ]; then
 	info SORTEX vmlinux

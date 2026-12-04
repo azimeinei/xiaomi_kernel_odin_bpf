@@ -631,19 +631,14 @@ enum adreno_device_flags {
  * kernel profiling buffer
  * @started: Number of GPU ticks at start of the drawobj
  * @retired: Number of GPU ticks at the end of the drawobj
- * @context_start: GPU context ticks at the start of the drawobj
- * @context_end: GPU context ticks at the end of the drawobj
  */
 struct adreno_drawobj_profile_entry {
 	uint64_t started;
 	uint64_t retired;
-	uint64_t context_start;
-	uint64_t context_end;
 };
 
-#define ADRENO_DRAWOBJ_PROFILE_SIZE (2 * PAGE_SIZE)
 #define ADRENO_DRAWOBJ_PROFILE_COUNT \
-	(ADRENO_DRAWOBJ_PROFILE_SIZE / sizeof(struct adreno_drawobj_profile_entry))
+	(PAGE_SIZE / sizeof(struct adreno_drawobj_profile_entry))
 
 #define ADRENO_DRAWOBJ_PROFILE_OFFSET(_index, _member) \
 	 ((_index) * sizeof(struct adreno_drawobj_profile_entry) \

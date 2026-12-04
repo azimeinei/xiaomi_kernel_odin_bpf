@@ -380,9 +380,6 @@ static void cmdobj_destroy(struct kgsl_drawobj *drawobj)
 	struct kgsl_drawobj_cmd *cmdobj = CMDOBJ(drawobj);
 	struct kgsl_memobj_node *mem, *tmpmem;
 
-	if (test_and_clear_bit(CMDOBJ_GPU_WORK, &cmdobj->priv))
-		kgsl_gpu_work_stop(drawobj->context);
-
 	/*
 	 * Release the refcount on the mem entry associated with the
 	 * ib profiling buffer

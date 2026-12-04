@@ -196,8 +196,6 @@ enum kgsl_drawobj_cmd_priv {
 	CMDOBJ_WFI,
 	CMDOBJ_PROFILE,
 	CMDOBJ_FAULT,
-	CMDOBJ_GPU_WORK,
-	CMDOBJ_GPU_WORK_PROFILE,
 };
 
 struct kgsl_ibdesc;

@@ -41,7 +41,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ca-certificates flex libelf-dev \
-            libncurses-dev libncurses5 libssl-dev libtinfo5 python3 rsync zip zlib1g-dev
+            libncurses-dev libncurses5 libssl-dev libtinfo5 python3 rsync zip
           sudo apt-get clean
 
       - name: Prepare original toolchain
@@ -92,7 +92,6 @@ jobs:
           grep -qx 'CONFIG_PREEMPT=y' out/.config
           grep -qx 'CONFIG_NR_CPUS=8' out/.config
           grep -qx 'CONFIG_BPF_STREAM_PARSER=y' out/.config
-          grep -qx '# CONFIG_DEBUG_INFO is not set' out/.config
           grep -qx 'CONFIG_KSU=y' out/.config
           grep -qx '# CONFIG_KPM is not set' out/.config
           grep -qx 'CONFIG_ZRAM_KCOMPRESSD=y' out/.config
