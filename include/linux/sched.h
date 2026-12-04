@@ -1131,6 +1131,9 @@ struct task_struct {
 	unsigned int			sessionid;
 #endif
 	struct seccomp			seccomp;
+#ifdef CONFIG_BPF_SYSCALL
+	struct bpf_local_storage __rcu	*bpf_storage;
+#endif
 
 	/* Thread group tracking: */
 	u64				parent_exec_id;

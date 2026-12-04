@@ -713,6 +713,15 @@ tracing_func_proto(enum bpf_func_id func_id, const struct bpf_prog *prog)
 		return &bpf_get_current_pid_tgid_proto;
 	case BPF_FUNC_get_current_task:
 		return &bpf_get_current_task_proto;
+	case BPF_FUNC_get_current_task_btf:
+		return IS_ENABLED(CONFIG_DEBUG_INFO_BTF) ?
+		       &bpf_get_current_task_btf_proto : NULL;
+	case BPF_FUNC_task_storage_get:
+		return IS_ENABLED(CONFIG_DEBUG_INFO_BTF) ?
+		       &bpf_task_storage_get_proto : NULL;
+	case BPF_FUNC_task_storage_delete:
+		return IS_ENABLED(CONFIG_DEBUG_INFO_BTF) ?
+		       &bpf_task_storage_delete_proto : NULL;
 	case BPF_FUNC_get_current_uid_gid:
 		return &bpf_get_current_uid_gid_proto;
 	case BPF_FUNC_get_current_comm:
