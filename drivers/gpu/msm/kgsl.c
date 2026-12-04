@@ -959,7 +959,7 @@ bool kgsl_gpu_work_start(struct kgsl_context *context)
 		}
 		entry->pending++;
 		if (!device->gpu_work_start_ns) {
-			device->gpu_work_start_ns = ktime_get_ns();
+			device->gpu_work_start_ns = ktime_get_raw_ns();
 			queue_delayed_work(kgsl_driver.workqueue,
 				&device->gpu_work_report,
 				msecs_to_jiffies(GPU_WORK_REPORT_MS));
@@ -1004,7 +1004,7 @@ static void gpu_work_report(struct work_struct *work)
 	u64 start, end, active_ns;
 
 	spin_lock(&kgsl_gpu_work_lock);
-	end = ktime_get_ns();
+	end = ktime_get_raw_ns();
 	start = device->gpu_work_start_ns;
 	if (!start) {
 		spin_unlock(&kgsl_gpu_work_lock);
