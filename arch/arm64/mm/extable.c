@@ -9,10 +9,17 @@
 int fixup_exception(struct pt_regs *regs)
 {
 	const struct exception_table_entry *fixup;
+	unsigned long addr = instruction_pointer(regs);
 
-	fixup = search_exception_tables(instruction_pointer(regs));
+	/* BPF uses a different fixup encoding. */
+	fixup = search_bpf_extables(addr);
 	if (fixup)
-		regs->pc = (unsigned long)&fixup->fixup + fixup->fixup;
+		return arm64_bpf_fixup_exception(fixup, regs);
 
-	return fixup != NULL;
+	fixup = search_exception_tables(addr);
+	if (!fixup)
+		return 0;
+
+	regs->pc = (unsigned long)&fixup->fixup + fixup->fixup;
+	return 1;
 }

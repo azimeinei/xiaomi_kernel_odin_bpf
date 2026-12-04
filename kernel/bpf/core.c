@@ -750,7 +750,7 @@ const struct exception_table_entry *search_bpf_extables(unsigned long addr)
 	prog = bpf_prog_ksym_find(addr);
 	if (!prog)
 		goto out;
-	if (!prog->aux->num_exentries)
+	if (!prog->aux->num_exentries || !prog->aux->extable)
 		goto out;
 
 	e = search_extable(prog->aux->extable, prog->aux->num_exentries, addr);
