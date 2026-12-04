@@ -54,7 +54,8 @@ jobs:
           mkdir -p "$source" "$output"
           curl --fail --silent --show-error --location --retry 3 \
             "https://codeload.github.com/torvalds/linux/tar.gz/$BTF_TOOLS_REVISION" |
-            tar -xz -C "$source" --strip-components=1 --wildcards '*/tools/*' '*/include/uapi/*'
+            tar -xz -C "$source" --strip-components=1 --wildcards \
+              '*/tools/*' '*/include/uapi/*' '*/scripts/*'
           make -C "$source/tools/bpf/resolve_btfids" OUTPUT="$output/" \
             HOSTCC=gcc HOSTAR=ar HOSTLD=ld
           test -x "$output/resolve_btfids"
