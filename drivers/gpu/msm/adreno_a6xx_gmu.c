@@ -3009,8 +3009,8 @@ static int a6xx_first_boot(struct adreno_device *adreno_dev)
 	if (ADRENO_FEATURE(adreno_dev, ADRENO_APRIV))
 		priv |= KGSL_MEMDESC_PRIVILEGED;
 
-	adreno_dev->profile_buffer = kgsl_allocate_global(device, PAGE_SIZE, 0,
-			0, priv, "alwayson");
+	adreno_dev->profile_buffer = kgsl_allocate_global(device,
+			ADRENO_DRAWOBJ_PROFILE_SIZE, 0, 0, priv, "alwayson");
 
 	adreno_dev->profile_index = 0;
 

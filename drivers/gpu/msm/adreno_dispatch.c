@@ -587,7 +587,19 @@ static int sendcmd(struct adreno_device *adreno_dev,
 			ADRENO_DRAWOBJ_PROFILE_COUNT;
 	}
 
+	clear_bit(CMDOBJ_GPU_WORK_PROFILE, &cmdobj->priv);
+	if (ADRENO_GPUREV(adreno_dev) == ADRENO_REV_A660 &&
+	    test_bit(CMDOBJ_PROFILE, &cmdobj->priv) &&
+	    drawobj->type == CMDOBJ_TYPE && !list_empty(&cmdobj->cmdlist) &&
+	    !cmdobj->fault_recovery && kgsl_gpu_work_enabled(context))
+		set_bit(CMDOBJ_GPU_WORK_PROFILE, &cmdobj->priv);
+
 	ret = adreno_ringbuffer_submitcmd(adreno_dev, cmdobj, NULL);
+	if (!ret && test_bit(CMDOBJ_GPU_WORK_PROFILE, &cmdobj->priv) &&
+	    !test_bit(CMDOBJ_SKIP, &cmdobj->priv) &&
+	    !test_bit(CMDOBJ_GPU_WORK, &cmdobj->priv) &&
+	    kgsl_gpu_work_start(context))
+		set_bit(CMDOBJ_GPU_WORK, &cmdobj->priv);
 
 	/*
 	 * On the first command, if the submission was successful, then read the
@@ -2257,7 +2269,7 @@ static void _print_recovery(struct kgsl_device *device,
 }
 
 static void cmdobj_profile_ticks(struct adreno_device *adreno_dev,
-	struct kgsl_drawobj_cmd *cmdobj, uint64_t *start, uint64_t *retire)
+	struct kgsl_drawobj_cmd *cmdobj, u64 *start, u64 *retire, u64 *active)
 {
 	void *ptr = adreno_dev->profile_buffer->hostptr;
 	struct adreno_drawobj_profile_entry *entry;
@@ -2269,6 +2281,10 @@ static void cmdobj_profile_ticks(struct adreno_device *adreno_dev,
 	rmb();
 	*start = entry->started;
 	*retire = entry->retired;
+	if (test_bit(CMDOBJ_GPU_WORK_PROFILE, &cmdobj->priv) &&
+	    *retire >= *start && entry->context_end > entry->context_start &&
+	    entry->context_end - entry->context_start <= *retire - *start)
+		*active = entry->context_end - entry->context_start;
 }
 
 static void retire_cmdobj(struct adreno_device *adreno_dev,
@@ -2276,7 +2292,7 @@ static void retire_cmdobj(struct adreno_device *adreno_dev,
 {
 	struct kgsl_drawobj *drawobj = DRAWOBJ(cmdobj);
 	struct kgsl_context *context = drawobj->context;
-	uint64_t start = 0, end = 0;
+	u64 start = 0, end = 0, active = 0;
 
 	if (cmdobj->fault_recovery != 0) {
 		set_bit(ADRENO_CONTEXT_FAULT, &drawobj->context->priv);
@@ -2284,7 +2300,11 @@ static void retire_cmdobj(struct adreno_device *adreno_dev,
 	}
 
 	if (test_bit(CMDOBJ_PROFILE, &cmdobj->priv))
-		cmdobj_profile_ticks(adreno_dev, cmdobj, &start, &end);
+		cmdobj_profile_ticks(adreno_dev, cmdobj, &start, &end, &active);
+
+	if (active && !cmdobj->fault_recovery &&
+	    test_bit(CMDOBJ_GPU_WORK, &cmdobj->priv))
+		kgsl_gpu_work_update(context, active);
 
 	msm_perf_events_update(MSM_PERF_GFX, MSM_PERF_RETIRED,
 			       pid_nr(context->proc_priv->pid),
