@@ -40,7 +40,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ca-certificates flex libelf-dev \
+            bc bison build-essential ca-certificates dwarves flex libelf-dev \
             libncurses-dev libncurses5 libssl-dev libtinfo5 python3 rsync zip
           sudo apt-get clean
 
@@ -92,6 +92,7 @@ jobs:
           grep -qx 'CONFIG_PREEMPT=y' out/.config
           grep -qx 'CONFIG_NR_CPUS=8' out/.config
           grep -qx 'CONFIG_BPF_STREAM_PARSER=y' out/.config
+          grep -qx 'CONFIG_DEBUG_INFO_BTF=y' out/.config
           grep -qx 'CONFIG_KSU=y' out/.config
           grep -qx '# CONFIG_KPM is not set' out/.config
           grep -qx 'CONFIG_ZRAM_KCOMPRESSD=y' out/.config
@@ -114,6 +115,7 @@ jobs:
             CROSS_COMPILE_COMPAT=arm-linux-gnueabi- \
             LLVM=1 LLVM_IAS=1 2>&1 | tee build.log
           test -s out/arch/arm64/boot/Image
+          llvm-readelf --wide --sections out/vmlinux | grep -E '[[:space:]]\.BTF[[:space:]]'
           strings out/arch/arm64/boot/Image | grep -F "Linux version $EXPECTED_RELEASE" | head -1
 
       - name: Package AnyKernel3 standalone WALT governor test
