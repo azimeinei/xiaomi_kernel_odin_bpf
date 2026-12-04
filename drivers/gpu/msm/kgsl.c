@@ -6,6 +6,7 @@
 
 #include <uapi/linux/msm_ion.h>
 #include <uapi/linux/sched/types.h>
+#include <linux/cred.h>
 #include <linux/ctype.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
@@ -13,6 +14,8 @@
 #include <linux/fdtable.h>
 #include <linux/io.h>
 #include <linux/ion.h>
+#include <linux/ktime.h>
+#include <linux/math64.h>
 #include <linux/mman.h>
 #include <linux/mm_types.h>
 #include <linux/msm_kgsl.h>
@@ -22,6 +25,7 @@
 #include <linux/security.h>
 #include <linux/sort.h>
 #include <soc/qcom/boot_stats.h>
+#include <trace/events/power.h>
 
 #include "kgsl_compat.h"
 #include "kgsl_debugfs.h"
@@ -883,6 +887,161 @@ int kgsl_check_timestamp(struct kgsl_device *device,
 	return (timestamp_cmp(ts_processed, timestamp) >= 0);
 }
 
+#define GPU_WORK_REPORT_MS 250
+#define GPU_WORK_MAX_NS NSEC_PER_SEC
+#define GPU_WORK_XO_HZ 19200000U
+
+struct kgsl_gpu_work_uid {
+	struct list_head node;
+	struct list_head release_node;
+	struct kref ref;
+	u64 active_ns;
+	unsigned int pending;
+	uid_t uid;
+	bool reporting;
+};
+
+static LIST_HEAD(kgsl_gpu_work_uids);
+static DEFINE_SPINLOCK(kgsl_gpu_work_lock);
+
+static void gpu_work_uid_release(struct kref *ref)
+{
+	struct kgsl_gpu_work_uid *entry =
+		container_of(ref, struct kgsl_gpu_work_uid, ref);
+
+	spin_lock(&kgsl_gpu_work_lock);
+	list_del(&entry->node);
+	spin_unlock(&kgsl_gpu_work_lock);
+	kfree(entry);
+}
+
+static struct kgsl_gpu_work_uid *gpu_work_uid_get(uid_t uid)
+{
+	struct kgsl_gpu_work_uid *entry, *new;
+
+	new = kzalloc(sizeof(*new), GFP_KERNEL);
+	spin_lock(&kgsl_gpu_work_lock);
+	list_for_each_entry(entry, &kgsl_gpu_work_uids, node) {
+		if (entry->uid == uid && kref_get_unless_zero(&entry->ref)) {
+			spin_unlock(&kgsl_gpu_work_lock);
+			kfree(new);
+			return entry;
+		}
+	}
+	if (new) {
+		new->uid = uid;
+		kref_init(&new->ref);
+		list_add(&new->node, &kgsl_gpu_work_uids);
+	}
+	spin_unlock(&kgsl_gpu_work_lock);
+
+	return new;
+}
+
+bool kgsl_gpu_work_enabled(struct kgsl_context *context)
+{
+	return context->proc_priv->gpu_work &&
+		!(context->flags & KGSL_CONTEXT_SECURE) &&
+		trace_gpu_work_period_enabled();
+}
+
+bool kgsl_gpu_work_start(struct kgsl_context *context)
+{
+	struct kgsl_device *device = context->device;
+	struct kgsl_gpu_work_uid *entry = context->proc_priv->gpu_work;
+	bool started = false;
+
+	spin_lock(&kgsl_gpu_work_lock);
+	if (!device->gpu_work_stopping) {
+		if (!entry->reporting) {
+			kref_get(&entry->ref);
+			entry->reporting = true;
+		}
+		entry->pending++;
+		if (!device->gpu_work_start_ns) {
+			device->gpu_work_start_ns = ktime_get_ns();
+			queue_delayed_work(kgsl_driver.workqueue,
+				&device->gpu_work_report,
+				msecs_to_jiffies(GPU_WORK_REPORT_MS));
+		}
+		started = true;
+	}
+	spin_unlock(&kgsl_gpu_work_lock);
+
+	return started;
+}
+
+void kgsl_gpu_work_update(struct kgsl_context *context, u64 ticks)
+{
+	struct kgsl_gpu_work_uid *entry = context->proc_priv->gpu_work;
+	u64 active_ns;
+
+	ticks = min_t(u64, ticks, GPU_WORK_XO_HZ);
+	active_ns = div_u64(ticks * NSEC_PER_SEC, GPU_WORK_XO_HZ);
+	spin_lock(&kgsl_gpu_work_lock);
+	if (entry->reporting)
+		entry->active_ns = min_t(u64, entry->active_ns + active_ns,
+					GPU_WORK_MAX_NS);
+	spin_unlock(&kgsl_gpu_work_lock);
+}
+
+void kgsl_gpu_work_stop(struct kgsl_context *context)
+{
+	struct kgsl_gpu_work_uid *entry = context->proc_priv->gpu_work;
+
+	spin_lock(&kgsl_gpu_work_lock);
+	entry->pending--;
+	spin_unlock(&kgsl_gpu_work_lock);
+}
+
+static void gpu_work_report(struct work_struct *work)
+{
+	struct kgsl_device *device = container_of(to_delayed_work(work),
+		struct kgsl_device, gpu_work_report);
+	struct kgsl_gpu_work_uid *entry, *next;
+	LIST_HEAD(release);
+	bool pending = false;
+	u64 start, end, active_ns;
+
+	spin_lock(&kgsl_gpu_work_lock);
+	end = ktime_get_ns();
+	start = device->gpu_work_start_ns;
+	if (!start) {
+		spin_unlock(&kgsl_gpu_work_lock);
+		return;
+	}
+	if (end - start > GPU_WORK_MAX_NS)
+		start = end - GPU_WORK_MAX_NS;
+
+	list_for_each_entry(entry, &kgsl_gpu_work_uids, node) {
+		if (!entry->reporting)
+			continue;
+
+		active_ns = min(entry->active_ns, end - start);
+		if (active_ns)
+			trace_gpu_work_period(1, entry->uid, start, end, active_ns);
+		entry->active_ns = 0;
+
+		if (entry->pending && !device->gpu_work_stopping) {
+			pending = true;
+		} else {
+			entry->reporting = false;
+			list_add_tail(&entry->release_node, &release);
+		}
+	}
+	device->gpu_work_start_ns = pending ? end : 0;
+	if (pending)
+		queue_delayed_work(kgsl_driver.workqueue, &device->gpu_work_report,
+			msecs_to_jiffies(GPU_WORK_REPORT_MS));
+	spin_unlock(&kgsl_gpu_work_lock);
+
+	/* The reporting reference keeps the entry alive after process exit. */
+	list_for_each_entry_safe(entry, next, &release, release_node) {
+		list_del_init(&entry->release_node);
+		kref_put(&entry->ref, gpu_work_uid_release);
+	}
+}
+
 /**
  * kgsl_destroy_process_private() - Cleanup function to free process private
  * @kref: - Pointer to object being destroyed's kref struct
@@ -911,6 +1070,8 @@ static void kgsl_destroy_process_private(struct kref *kref)
 	write_unlock(&kgsl_driver.proclist_lock);
 	mutex_unlock(&kgsl_driver.process_mutex);
 
+	if (private->gpu_work)
+		kref_put(&private->gpu_work->ref, gpu_work_uid_release);
 	put_pid(private->pid);
 	idr_destroy(&private->mem_idr);
 	idr_destroy(&private->syncsource_idr);
@@ -1013,6 +1174,8 @@ static struct kgsl_process_private *kgsl_process_private_new(
 		return private;
 	}
 
+	private->gpu_work = gpu_work_uid_get(from_kuid_munged(&init_user_ns,
+							current_uid()));
 	kgsl_process_init_sysfs(device, private);
 	kgsl_process_init_debugfs(private);
 	write_lock(&kgsl_driver.proclist_lock);
@@ -4552,6 +4715,10 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 	/* Set up the GPU events for the device */
 	kgsl_device_events_probe(device);
 
+	device->gpu_work_start_ns = 0;
+	device->gpu_work_stopping = false;
+	INIT_DELAYED_WORK(&device->gpu_work_report, gpu_work_report);
+
 	/* Initialize common sysfs entries */
 	kgsl_pwrctrl_init_sysfs(device);
 
@@ -4571,6 +4738,12 @@ error:
 
 void kgsl_device_platform_remove(struct kgsl_device *device)
 {
+	spin_lock(&kgsl_gpu_work_lock);
+	device->gpu_work_stopping = true;
+	spin_unlock(&kgsl_gpu_work_lock);
+	cancel_delayed_work_sync(&device->gpu_work_report);
+	gpu_work_report(&device->gpu_work_report.work);
+
 	if (device->events_wq) {
 		destroy_workqueue(device->events_wq);
 		device->events_wq = NULL;

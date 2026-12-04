@@ -1694,8 +1694,8 @@ static int adreno_init(struct kgsl_device *device)
 			priv |= KGSL_MEMDESC_PRIVILEGED;
 
 		adreno_dev->profile_buffer =
-			kgsl_allocate_global(device, PAGE_SIZE, 0, 0, priv,
-				"alwayson");
+			kgsl_allocate_global(device, ADRENO_DRAWOBJ_PROFILE_SIZE,
+				0, 0, priv, "alwayson");
 
 		adreno_dev->profile_index = 0;
 

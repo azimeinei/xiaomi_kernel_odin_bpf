@@ -832,6 +832,16 @@ static inline int _get_alwayson_counter(struct adreno_device *adreno_dev,
 	return (unsigned int)(p - cmds);
 }
 
+static int a660_read_context_ticks(u32 *cmds, u64 gpuaddr)
+{
+	cmds[0] = cp_type7_packet(CP_REG_TO_MEM, 3);
+	cmds[1] = A6XX_CP_ALWAYS_ON_CONTEXT_LO | (1 << 30) | (2 << 18);
+	cmds[2] = lower_32_bits(gpuaddr);
+	cmds[3] = upper_32_bits(gpuaddr);
+
+	return 4;
+}
+
 /* This is the maximum possible size for 64 bit targets */
 #define PROFILE_IB_DWORDS 4
 #define PROFILE_IB_SLOTS (PAGE_SIZE / (PROFILE_IB_DWORDS << 2))
@@ -880,6 +890,7 @@ int adreno_ringbuffer_submitcmd(struct adreno_device *adreno_dev,
 	bool use_preamble = true;
 	bool user_profiling = false;
 	bool kernel_profiling = false;
+	bool work_profiling = test_bit(CMDOBJ_GPU_WORK_PROFILE, &cmdobj->priv);
 	int flags = KGSL_CMD_FLAGS_NONE;
 	int ret;
 	struct adreno_ringbuffer *rb;
@@ -987,6 +998,8 @@ int adreno_ringbuffer_submitcmd(struct adreno_device *adreno_dev,
 		dwords += 6;
 		if (!ADRENO_LEGACY_PM4(adreno_dev))
 			dwords += 2;
+		if (work_profiling)
+			dwords += 8;
 	}
 
 	if (adreno_is_preemption_enabled(adreno_dev))
@@ -1016,6 +1029,11 @@ int adreno_ringbuffer_submitcmd(struct adreno_device *adreno_dev,
 			adreno_dev->profile_buffer->gpuaddr +
 			ADRENO_DRAWOBJ_PROFILE_OFFSET(cmdobj->profile_index,
 				started));
+		if (work_profiling)
+			cmds += a660_read_context_ticks(cmds,
+				adreno_dev->profile_buffer->gpuaddr +
+				ADRENO_DRAWOBJ_PROFILE_OFFSET(cmdobj->profile_index,
+					context_start));
 	}
 
 	/*
@@ -1068,6 +1086,11 @@ int adreno_ringbuffer_submitcmd(struct adreno_device *adreno_dev,
 			cmds += gpudev->preemption_yield_enable(cmds);
 
 	if (kernel_profiling) {
+		if (work_profiling)
+			cmds += a660_read_context_ticks(cmds,
+				adreno_dev->profile_buffer->gpuaddr +
+				ADRENO_DRAWOBJ_PROFILE_OFFSET(cmdobj->profile_index,
+					context_end));
 		cmds += _get_alwayson_counter(adreno_dev, cmds,
 			adreno_dev->profile_buffer->gpuaddr +
 			ADRENO_DRAWOBJ_PROFILE_OFFSET(cmdobj->profile_index,
