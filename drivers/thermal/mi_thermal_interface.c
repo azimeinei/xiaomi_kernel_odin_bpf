@@ -12,6 +12,7 @@
 #include <linux/string.h>
 #include <linux/suspend.h>
 #include <linux/thermal.h>
+#include <linux/workqueue.h>
 #include <drm/mi_disp_notifier.h>
 #include <net/netlink.h>
 #include <net/genetlink.h>
@@ -47,7 +48,7 @@ static DEVICE_ATTR(screen_state, 0664,
 static ssize_t thermal_usb_online_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
-	return snprintf(buf, PAGE_SIZE, "%d\n", mi_thermal_dev.usb_online);
+	return snprintf(buf, PAGE_SIZE, "%d\n", READ_ONCE(mi_thermal_dev.usb_online));
 }
 
 static DEVICE_ATTR(usb_online, 0664,
@@ -105,30 +106,41 @@ static int screen_state_for_thermal_callback(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
+static void usb_online_workfn(struct work_struct *work)
+{
+	struct power_supply *usb_psy;
+	union power_supply_propval online;
+	int err;
+
+	usb_psy = power_supply_get_by_name("usb");
+	if (!usb_psy)
+		return;
+
+	err = power_supply_get_property(usb_psy, POWER_SUPPLY_PROP_ONLINE,
+					&online);
+	power_supply_put(usb_psy);
+	if (err) {
+		pr_err("usb online read error: %d\n", err);
+		return;
+	}
+
+	WRITE_ONCE(mi_thermal_dev.usb_online, online.intval);
+	sysfs_notify(&mi_thermal_dev.dev->kobj, NULL, "usb_online");
+}
+
+static DECLARE_WORK(usb_online_work, usb_online_workfn);
+
 static int usb_online_callback(struct notifier_block *nb,
 		unsigned long val, void *data)
 {
-	static struct power_supply *usb_psy;
 	struct power_supply *psy = data;
-	union power_supply_propval ret = {0,};
-	int err = 0;
 
-	if (strcmp(psy->desc->name, "usb"))
-		return NOTIFY_OK;
+	if (val != PSY_EVENT_PROP_CHANGED || !psy ||
+	    strcmp(psy->desc->name, "usb"))
+		return NOTIFY_DONE;
 
-	if (!usb_psy)
-		usb_psy = power_supply_get_by_name("usb");
-	if (usb_psy) {
-		err = power_supply_get_property(usb_psy,
-				POWER_SUPPLY_PROP_ONLINE, &ret);
-		if (err) {
-			pr_err("usb online read error:%d\n",err);
-			return err;
-		}
-		mi_thermal_dev.usb_online = ret.intval;
-		sysfs_notify(&mi_thermal_dev.dev->kobj, NULL, "usb_online");
-	}
-
+	/* Reading ONLINE can sleep waiting for the charger firmware. */
+	schedule_work(&usb_online_work);
 	return NOTIFY_OK;
 }
 
@@ -170,13 +182,16 @@ static int __init mi_thermal_interface_init(void)
 	if (ret < 0) {
 		pr_err("usb online notifier registration error. defer. err:%d\n",
 			ret);
-		ret = -EPROBE_DEFER;
+	} else {
+		schedule_work(&usb_online_work);
 	}
 	return 0;
 }
 
 static void __exit mi_thermal_interface_exit(void)
 {
+	power_supply_unreg_notifier(&mi_thermal_dev.psy_nb);
+	cancel_work_sync(&usb_online_work);
 	mi_disp_unregister_client(&sm.thermal_notifier);
 	destroy_thermal_message_node();
 }
