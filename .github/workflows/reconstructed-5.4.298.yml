@@ -20,7 +20,7 @@ jobs:
       SUBARCH: arm64
       KBUILD_BUILD_USER: "18201329"
       KBUILD_BUILD_HOST: "qq.com"
-      KBUILD_BUILD_VERSION: "8"
+      KBUILD_BUILD_VERSION: "${{ github.run_number }}"
       KBUILD_BUILD_TIMESTAMP: "Tue Aug 25 10:53:38 CST 2026"
       EXPECTED_RELEASE: 5.4.298-11509ce9-g62792d2b61f7
 
@@ -40,26 +40,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ca-certificates dwarves flex libelf-dev \
+            bc bison build-essential ca-certificates flex libelf-dev \
             libncurses-dev libncurses5 libssl-dev libtinfo5 python3 rsync zip zlib1g-dev
           sudo apt-get clean
-
-      - name: Build Linux 5.15 BTF ID resolver
-        env:
-          BTF_TOOLS_REVISION: 8bb7eca972ad531c9b149c0a51ab43a417385813
-        run: |
-          set -o pipefail
-          source="$RUNNER_TEMP/linux-btf-tools"
-          output="$RUNNER_TEMP/resolve-btfids"
-          mkdir -p "$source" "$output"
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://codeload.github.com/torvalds/linux/tar.gz/$BTF_TOOLS_REVISION" |
-            tar -xz -C "$source" --strip-components=1 --wildcards \
-              '*/tools/*' '*/include/uapi/*' '*/scripts/*'
-          make -C "$source/tools/bpf/resolve_btfids" OUTPUT="$output/" \
-            HOSTCC=gcc HOSTAR=ar HOSTLD=ld
-          test -x "$output/resolve_btfids"
-          echo "RESOLVE_BTFIDS=$output/resolve_btfids" >> "$GITHUB_ENV"
 
       - name: Prepare original toolchain
         run: |
@@ -109,7 +92,7 @@ jobs:
           grep -qx 'CONFIG_PREEMPT=y' out/.config
           grep -qx 'CONFIG_NR_CPUS=8' out/.config
           grep -qx 'CONFIG_BPF_STREAM_PARSER=y' out/.config
-          grep -qx 'CONFIG_DEBUG_INFO_BTF=y' out/.config
+          grep -qx '# CONFIG_DEBUG_INFO is not set' out/.config
           grep -qx 'CONFIG_KSU=y' out/.config
           grep -qx '# CONFIG_KPM is not set' out/.config
           grep -qx 'CONFIG_ZRAM_KCOMPRESSD=y' out/.config
@@ -132,8 +115,6 @@ jobs:
             CROSS_COMPILE_COMPAT=arm-linux-gnueabi- \
             LLVM=1 LLVM_IAS=1 2>&1 | tee build.log
           test -s out/arch/arm64/boot/Image
-          llvm-readelf --wide --sections out/vmlinux | grep -E '[[:space:]]\.BTF[[:space:]]'
-          llvm-readelf --wide --sections out/vmlinux | grep -E '[[:space:]]\.BTF_ids[[:space:]]'
           strings out/arch/arm64/boot/Image | grep -F "Linux version $EXPECTED_RELEASE" | head -1
 
       - name: Package AnyKernel3 standalone WALT governor test
