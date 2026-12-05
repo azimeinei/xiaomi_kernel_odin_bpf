@@ -1,12 +1,10 @@
-name: Reconstructed odin 5.4.298 standalone WALT governor test
+name: Odin 5.4.298 SukiSU Nova experiment
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - reconstructed-5.4.298-walt-a17
-      - sukisu-4.3-nek
-      - exp/bpf-5.15
+      - exp/sukisu-nova
 
 permissions:
   contents: read
@@ -23,6 +21,7 @@ jobs:
       KBUILD_BUILD_VERSION: "${{ github.run_number }}"
       KBUILD_BUILD_TIMESTAMP: "Tue Aug 25 10:53:38 CST 2026"
       EXPECTED_RELEASE: 5.4.298-11509ce9-g62792d2b61f7
+      ARTIFACT_NAME: odin-5.4.298-sukisu-nova-v3.0.0
 
     steps:
       - name: Free runner disk space
@@ -70,12 +69,12 @@ jobs:
           echo "$GITHUB_WORKSPACE/scripts/tools/aarch64-linux-android-4.9/bin" >> "$GITHUB_PATH"
           echo "$GITHUB_WORKSPACE/scripts/tools/arm-linux-androideabi-4.9/bin" >> "$GITHUB_PATH"
 
-      - name: Select the running SukiSU Ultra implementation
+      - name: Verify the vendored SukiSU Nova source
         run: |
-          rm -rf drivers/kernelsu
-          cp -a scripts/tools/root/SukiSU-Ultra-4.3/kernelsu drivers/kernelsu
-          test -f drivers/kernelsu/Kconfig
-          grep -q '^config KSU$' drivers/kernelsu/Kconfig
+          grep -qx 'config KSU' drivers/kernelsu/Kconfig
+          test -f drivers/kernelsu/include/uapi/supercall.h
+          test -f drivers/kernelsu/preinit/blob.S
+          grep -qx 'KSU_PACKAGE_NAME ?= com.sukisu.nova' drivers/kernelsu/Kbuild
 
       - name: Verify reconstructed source
         run: |
@@ -134,9 +133,12 @@ jobs:
           test -s out/arch/arm64/boot/Image
           llvm-readelf --wide --sections out/vmlinux | grep -E '[[:space:]]\.BTF[[:space:]]'
           llvm-readelf --wide --sections out/vmlinux | grep -E '[[:space:]]\.BTF_ids[[:space:]]'
-          strings out/arch/arm64/boot/Image | grep -F "Linux version $EXPECTED_RELEASE" | head -1
+          strings out/arch/arm64/boot/Image > "$RUNNER_TEMP/image-strings.txt"
+          grep -Fm1 "Linux version $EXPECTED_RELEASE" "$RUNNER_TEMP/image-strings.txt"
+          grep -Fm1 'v3.0.0-c60f21b9@odin' "$RUNNER_TEMP/image-strings.txt"
+          grep -Eq '[[:space:]]ksu_preinit_runner_start$' out/System.map
 
-      - name: Package AnyKernel3 standalone WALT governor test
+      - name: Package the SukiSU Nova experiment
         run: |
           rm -rf package
           cp -a scripts/tools/AnyKernel3 package
@@ -144,19 +146,19 @@ jobs:
           rm -f package/*.zip
           (
             cd package
-            zip -r9 ../odin-reconstructed-5.4.298-walt-a17.zip .
+            zip -r9 "../$ARTIFACT_NAME.zip" .
           )
-          sha256sum out/arch/arm64/boot/Image odin-reconstructed-5.4.298-walt-a17.zip | tee SHA256SUMS
+          sha256sum out/arch/arm64/boot/Image "$ARTIFACT_NAME.zip" | tee SHA256SUMS
 
       - name: Upload candidate artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: odin-reconstructed-5.4.298-walt-a17
+          name: ${{ env.ARTIFACT_NAME }}
           if-no-files-found: warn
           retention-days: 14
           path: |
-            odin-reconstructed-5.4.298-walt-a17.zip
+            ${{ env.ARTIFACT_NAME }}.zip
             out/arch/arm64/boot/Image
             out/.config
             kernelrelease.txt
