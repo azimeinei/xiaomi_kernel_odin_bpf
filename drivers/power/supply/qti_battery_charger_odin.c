@@ -618,38 +618,41 @@ static int battery_chg_fw_write(struct battery_chg_dev *bcdev, void *data,
 			(((u32)(x) & 0x0000ff00) << 8) | \
 			(((u32)(x) & 0x000000ff) << 24))
 
+static int battery_chg_write_with_reply(struct battery_chg_dev *bcdev,
+				void *data, int len)
+{
+	int rc;
+
+	mutex_lock(&bcdev->rw_lock);
+	if (atomic_read(&bcdev->state) == PMIC_GLINK_STATE_DOWN) {
+		pr_debug("glink state is down\n");
+		rc = -ENOTCONN;
+		goto out;
+	}
+
+	if (bcdev->debug_battery_detected && bcdev->block_tx) {
+		rc = -EAGAIN;
+		goto out;
+	}
+
+	reinit_completion(&bcdev->ack);
+	rc = pmic_glink_write(bcdev->client, data, len);
+	if (!rc && !wait_for_completion_timeout(&bcdev->ack,
+					   msecs_to_jiffies(BC_WAIT_TIME_MS))) {
+		pr_err("Error, timed out sending message\n");
+		rc = -ETIMEDOUT;
+	}
+out:
+	mutex_unlock(&bcdev->rw_lock);
+
+	return rc;
+}
+
 static int battery_chg_write(struct battery_chg_dev *bcdev, void *data,
 				int len)
 {
-	int rc;
-	/*
-	 * When the subsystem goes down, it's better to return the last
-	 * known values until it comes back up. Hence, return 0 so that
-	 * pmic_glink_write() is not attempted until pmic glink is up.
-	 */
-	if (atomic_read(&bcdev->state) == PMIC_GLINK_STATE_DOWN) {
-		pr_debug("glink state is down\n");
-		return 0;
-	}
-
-	if (bcdev->debug_battery_detected && bcdev->block_tx)
-		return 0;
-
-	mutex_lock(&bcdev->rw_lock);
-	reinit_completion(&bcdev->ack);
-	rc = pmic_glink_write(bcdev->client, data, len);
-	if (!rc) {
-		rc = wait_for_completion_timeout(&bcdev->ack,
-					msecs_to_jiffies(BC_WAIT_TIME_MS));
-		if (!rc) {
-			pr_err("Error, timed out sending message\n");
-			mutex_unlock(&bcdev->rw_lock);
-		}
-
-		rc = 0;
-	}
-	mutex_unlock(&bcdev->rw_lock);
-
+	/* Existing callers can use the cached value if a request fails. */
+	battery_chg_write_with_reply(bcdev, data, len);
 	return 0;
 }
 
@@ -797,7 +800,7 @@ static int write_property_id(struct battery_chg_dev *bcdev,
 	return battery_chg_write(bcdev, &req_msg, sizeof(req_msg));
 }
 
-static int read_property_id(struct battery_chg_dev *bcdev,
+static int read_property_id_with_reply(struct battery_chg_dev *bcdev,
 			struct psy_state *pst, u32 prop_id)
 {
 	struct battery_charger_req_msg req_msg = { { 0 } };
@@ -813,7 +816,15 @@ static int read_property_id(struct battery_chg_dev *bcdev,
 		pr_debug("psy: %s prop_id: %u\n", pst->psy->desc->name,
 			req_msg.property_id);
 
-	return battery_chg_write(bcdev, &req_msg, sizeof(req_msg));
+	return battery_chg_write_with_reply(bcdev, &req_msg, sizeof(req_msg));
+}
+
+static int read_property_id(struct battery_chg_dev *bcdev,
+			struct psy_state *pst, u32 prop_id)
+{
+	/* Existing callers can use the cached value if a request fails. */
+	read_property_id_with_reply(bcdev, pst, prop_id);
+	return 0;
 }
 
 static int get_property_id(struct psy_state *pst,
@@ -1802,8 +1813,15 @@ static int battery_psy_get_prop(struct power_supply *psy,
 #endif
 		if (bcdev->soc_valid)
 			pval->intval = bcdev->soc_last;
+
 		if (bcdev->fake_soc >= 0 && bcdev->fake_soc <= 100)
 			pval->intval = bcdev->fake_soc;
+		/* The fuel gauge can report 98-99% at charge termination. */
+		else if (pval->intval >= 98 && pval->intval < 100 &&
+			 !bcdev->restrict_chg_en &&
+			 !read_property_id_with_reply(bcdev, pst, BATT_STATUS) &&
+			 pst->prop[BATT_STATUS] == POWER_SUPPLY_STATUS_FULL)
+			pval->intval = 100;
 
 		/*only for test mode and uncharge state */
 #ifdef CONFIG_DEBUG_POWER_MI
